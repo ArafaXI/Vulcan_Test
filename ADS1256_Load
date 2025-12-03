@@ -1,0 +1,244 @@
+//This code belongs to the ADS1256 library developed by Curious Scientist
+//A very detailed documentation can be found at: https://curiousscientist.tech/ads1256-custom-library
+
+#include <ADS1256.h>
+
+#define ADS1256_SPI_ALREADY_STARTED   // Prevents library from calling SPI.begin()
+
+// ------------------------
+// Platform: Teensy 4.x using default SPI
+// ------------------------
+
+#define USE_SPI SPI     // Select default SPI bus
+
+// Constructor: DRDY = 7, RESET unused, SYNC = 8, CS = 10, VREF = 2.500
+ADS1256 A(37, ADS1256::PIN_UNUSED, 36, 10,2.500, &USE_SPI);
+
+// ------------------------
+// Variables for conversions
+// ------------------------
+long rawConversion = 0;
+float voltageValue = 0;
+
+int singleEndedChannels[8] = { SING_0, SING_1, SING_2, SING_3, SING_4, SING_5, SING_6, SING_7 };
+int differentialChannels[4] = { DIFF_0_1, DIFF_2_3, DIFF_4_5, DIFF_6_7 };
+
+int inputChannel = 0;
+char inputMode = ' ';
+
+int pgaValues[7] = { PGA_1, PGA_2, PGA_4, PGA_8, PGA_16, PGA_32, PGA_64 };
+int pgaSelection = 0;
+
+int drateValues[16] = {
+  DRATE_30000SPS, DRATE_15000SPS, DRATE_7500SPS, DRATE_3750SPS,
+  DRATE_2000SPS, DRATE_1000SPS, DRATE_500SPS, DRATE_100SPS,
+  DRATE_60SPS, DRATE_50SPS, DRATE_30SPS, DRATE_25SPS,
+  DRATE_15SPS, DRATE_10SPS, DRATE_5SPS, DRATE_2SPS
+};
+
+int drateSelection = 0;
+
+String registers[11] = {
+  "STATUS","MUX","ADCON","DRATE","IO",
+  "OFC0","OFC1","OFC2","FSC0","FSC1","FSC2"
+};
+
+int registerToRead = 0;
+int registerToWrite = 0;
+int registerValueToWrite = 0;
+
+// ------------------------
+// SETUP
+// ------------------------
+void setup() {
+  Serial.begin(115200);
+  while (!Serial);
+
+  Serial.println("ADS1256 - Curious Scientist - Teensy 4.x Default SPI");
+
+  // --- SPI MUST BE STARTED MANUALLY ON TEENSY ---
+  USE_SPI.begin();   // Start SPI bus
+
+  // --- Initialize chip select pin ---
+  pinMode(10, OUTPUT);
+  digitalWrite(10, HIGH);
+
+  // Initialize ADC
+  A.InitializeADC();
+
+  // Basic configuration example
+  A.setPGA(PGA_64);
+  A.setMUX(DIFF_0_1);
+  A.setDRATE(DRATE_5SPS);
+
+  delay(200);
+
+  Serial.print("PGA: ");
+  Serial.println(A.getPGA());
+  Serial.print("MUX: ");
+  Serial.println(A.readRegister(MUX_REG));
+  Serial.print("DRATE: ");
+  Serial.println(A.readRegister(DRATE_REG));
+
+  delay(3000);
+}
+
+// ------------------------
+// LOOP (unchanged logic)
+// ------------------------
+void loop() {
+
+  if (Serial.available() > 0) {
+    char commandCharacter = Serial.read();
+
+    switch (commandCharacter)
+    {
+      case 's':
+        A.stopConversion();
+        break;
+
+      case 'L':
+        A.sendDirectCommand(SELFCAL);
+        break;
+
+      case 'G':
+        while (Serial.read() != 's') {
+          Serial.println(A.convertToVoltage(A.readSingleContinuous()), 6);
+        }
+        A.stopConversion();
+        break;
+
+      case 'C':
+        while (Serial.read() != 's') {
+          float channels[8];
+          for (int j = 0; j < 8; j++) {
+            channels[j] = A.convertToVoltage(A.cycleSingle());
+          }
+          for (int i = 0; i < 8; i++) {
+            Serial.print(channels[i], 4);
+            if (i < 7) Serial.print("\t");
+          }
+          Serial.println();
+        }
+        A.stopConversion();
+        break;
+
+      case 'D':
+        while (Serial.read() != 's') {
+          float channels[4];
+          for (int j = 0; j < 4; j++) {
+            channels[j] = A.convertToVoltage(A.cycleDifferential());
+          }
+          for (int i = 0; i < 4; i++) {
+            Serial.print(channels[i], 4);
+            if (i < 3) Serial.print("\t");
+          }
+          Serial.println();
+        }
+        A.stopConversion();
+        break;
+
+      case 'B':
+        {
+          long numberOfSamples = 30000;
+          long startTime = micros();
+          for (long i = 0; i < numberOfSamples; i++) {
+            A.readSingleContinuous();
+          }
+          long finishTime = micros() - startTime;
+
+          A.stopConversion();
+
+          Serial.print("Total conversion time: ");
+          Serial.print(finishTime);
+          Serial.println(" us");
+
+          Serial.print("Sampling rate: ");
+          Serial.print(numberOfSamples * (1000000.0 / finishTime), 3);
+          Serial.println(" SPS");
+        }
+        break;
+
+      case 'T':
+        Serial.println("Serial OK!");
+        break;
+
+      case 'a':
+        rawConversion = A.readSingle();
+        voltageValue = A.convertToVoltage(rawConversion);
+
+        Serial.print("Single-ended result: ");
+        Serial.println(voltageValue, 8);
+        break;
+
+      case 'M':
+        {
+          while (!Serial.available());
+          inputMode = Serial.read();
+
+          if (inputMode == 's') {
+            while (!Serial.available());
+            inputChannel = Serial.parseInt();
+            A.setMUX(singleEndedChannels[inputChannel]);
+          }
+
+          if (inputMode == 'd') {
+            while (!Serial.available());
+            inputChannel = Serial.parseInt();
+            A.setMUX(differentialChannels[inputChannel]);
+          }
+        }
+        break;
+
+      case 'P':
+        {
+          while (!Serial.available());
+          pgaSelection = Serial.parseInt();
+          A.setPGA(pgaValues[pgaSelection]);
+          Serial.print("PGA value: ");
+          Serial.println(A.getPGA());
+        }
+        break;
+
+      case 'F':
+        {
+          while (!Serial.available());
+          drateSelection = Serial.parseInt();
+          delay(100);
+
+          Serial.print("Selected DRATE: ");
+          Serial.println(drateValues[drateSelection]);
+
+          A.setDRATE(drateValues[drateSelection]);
+          delay(100);
+
+          Serial.print("DRATE set to: ");
+          Serial.println(A.readRegister(DRATE_REG));
+        }
+        break;
+
+      case 'R':
+        {
+          while (!Serial.available());
+          registerToRead = Serial.parseInt();
+          Serial.print("Value of ");
+          Serial.print(registers[registerToRead]);
+          Serial.print(": ");
+          Serial.println(A.readRegister(registerToRead));
+        }
+        break;
+
+      case 'W':
+        {
+          while (!Serial.available());
+          registerToWrite = Serial.parseInt();
+
+          while (!Serial.available());
+          registerValueToWrite = Serial.parseInt();
+
+          A.writeRegister(registerToWrite, registerValueToWrite);
+        }
+        break;
+    }
+  }
+}
